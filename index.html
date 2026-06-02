@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YAML↔JSON 変換 — アプリ工場 #232</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  input:focus, textarea:focus { outline: none; box-shadow: 0 0 0 3px rgba(244,114,182,0.35); }
+  @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+  .fade-in { animation: fadeIn 0.3s ease both; }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-rose-50 via-pink-50 to-fuchsia-50 min-h-screen">
+
+<header class="bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 text-white shadow-xl">
+  <div class="max-w-5xl mx-auto px-6 py-10">
+    <div class="flex items-center gap-3 mb-2">
+      <span class="text-4xl">🔁</span>
+      <span class="text-sm bg-white/20 px-3 py-1 rounded-full font-medium">アプリ工場 #232</span>
+    </div>
+    <h1 class="text-4xl md:text-5xl font-bold mb-2">YAML ↔ JSON 変換</h1>
+    <p class="text-rose-100 text-lg">2階層までのネスト・配列・コメント対応の最小コンバータ。</p>
+  </div>
+</header>
+
+<main class="max-w-5xl mx-auto px-6 py-8 space-y-6">
+
+  <section class="bg-white rounded-2xl shadow-lg p-6" aria-label="変換コントロール">
+    <div class="flex flex-wrap items-center gap-3">
+      <button id="toJsonBtn" class="bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md active:scale-95" aria-label="YAMLからJSONへ変換">▶ YAML → JSON</button>
+      <button id="toYamlBtn" class="bg-gradient-to-r from-fuchsia-500 to-pink-500 hover:from-fuchsia-600 hover:to-pink-600 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-md active:scale-95" aria-label="JSONからYAMLへ変換">◀ JSON → YAML</button>
+      <label class="flex items-center gap-2 ml-2 text-sm text-slate-700">
+        <input id="prettyToggle" type="checkbox" checked aria-label="JSON整形" class="w-4 h-4">
+        JSON 整形（インデント2）
+      </label>
+      <button id="sampleBtn" class="ml-auto bg-white border-2 border-rose-300 text-rose-700 hover:bg-rose-50 font-bold px-4 py-2 rounded-xl transition" aria-label="サンプル読込">📦 サンプル</button>
+      <button id="clearBtn" class="bg-white border-2 border-slate-300 text-slate-700 hover:bg-slate-50 font-bold px-4 py-2 rounded-xl transition" aria-label="クリア">🗑️ クリア</button>
+    </div>
+    <p id="errorMsg" class="text-red-500 text-sm mt-3 hidden" role="alert"></p>
+  </section>
+
+  <section class="grid md:grid-cols-2 gap-6">
+    <div class="bg-white rounded-2xl shadow-lg p-6" aria-label="YAML入力">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-lg font-bold text-slate-700">📄 YAML</h2>
+        <button data-copy="yamlArea" class="text-xs bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold px-3 py-1 rounded-lg transition" aria-label="YAMLをコピー">📋 コピー</button>
+      </div>
+      <label for="yamlArea" class="sr-only">YAML テキスト</label>
+      <textarea id="yamlArea" rows="16" aria-label="YAML" class="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm text-slate-800 transition" placeholder="name: Alice&#10;age: 30&#10;tags:&#10;  - admin&#10;  - user"></textarea>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-lg p-6" aria-label="JSON入力">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-lg font-bold text-slate-700">{ } JSON</h2>
+        <button data-copy="jsonArea" class="text-xs bg-pink-100 hover:bg-pink-200 text-pink-700 font-bold px-3 py-1 rounded-lg transition" aria-label="JSONをコピー">📋 コピー</button>
+      </div>
+      <label for="jsonArea" class="sr-only">JSON テキスト</label>
+      <textarea id="jsonArea" rows="16" aria-label="JSON" class="w-full px-3 py-2 border-2 border-slate-200 rounded-xl text-sm text-slate-800 transition" placeholder='{"name":"Alice","age":30}'></textarea>
+    </div>
+  </section>
+
+  <section class="bg-white/70 rounded-2xl p-4 text-sm text-slate-600">
+    <p>💡 <strong>対応範囲</strong>: フラットなkey-value、ネスト2階層、配列（<code>- item</code>）、コメント（<code>#</code>）、文字列/数値/真偽値/null判定。複雑な構造（フロースタイル、アンカー、複数行文字列等）は未対応。</p>
+  </section>
+
+</main>
+
+<footer class="text-center text-slate-500 text-sm py-6">アプリ工場 #232 — YAML↔JSON 変換</footer>
+
+<script>
+'use strict';
+
+const STORAGE_KEY = 'app-factory-yaml-json-converter-v1';
+
+const SAMPLE_YAML = `# サンプル設定
+name: Alice
+age: 30
+active: true
+nickname: null
+address:
+  city: Tokyo
+  zip: "100-0001"
+tags:
+  - admin
+  - user
+  - vip`;
+
+function showError(msg) {
+  const el = document.getElementById('errorMsg');
+  if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = '⚠️ ' + msg;
+  el.classList.remove('hidden');
+}
+
+// 値の型推定
+function parseScalar(s) {
+  if (s === undefined) return null;
+  let v = s.trim();
+  if (v === '' || v === '~' || v === 'null') return null;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  // クォート文字列
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+    return v.slice(1, -1);
+  }
+  // 数値
+  if (/^-?\d+$/.test(v)) return parseInt(v, 10);
+  if (/^-?\d+\.\d+$/.test(v)) return parseFloat(v);
+  return v;
+}
+
+// 最小YAMLパーサ（インデント2階層+配列+コメント）
+function parseYAML(text) {
+  const rawLines = text.split('\n');
+  const lines = [];
+  for (let line of rawLines) {
+    // 末尾コメント除去（クォート外の #）
+    let inQ = null, cut = -1;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQ) { if (ch === inQ && line[i-1] !== '\\') inQ = null; continue; }
+      if (ch === '"' || ch === "'") { inQ = ch; continue; }
+      if (ch === '#') { cut = i; break; }
+    }
+    if (cut >= 0) line = line.slice(0, cut);
+    if (line.trim() === '') continue;
+    lines.push(line);
+  }
+
+  const root = {};
+  let i = 0;
+
+  function indentOf(line) {
+    let n = 0;
+    while (n < line.length && line[n] === ' ') n++;
+    return n;
+  }
+
+  function parseBlock(parentIndent) {
+    // 親キーの子: インデントが parentIndent より大きい行たち
+    // まず先頭行を見て、配列ブロックか map ブロックかを決定
+    if (i >= lines.length) return null;
+    const firstLine = lines[i];
+    const firstIndent = indentOf(firstLine);
+    if (firstIndent <= parentIndent) return null;
+
+    const trimmed = firstLine.trim();
+    if (trimmed.startsWith('- ') || trimmed === '-') {
+      // 配列ブロック
+      const arr = [];
+      while (i < lines.length) {
+        const line = lines[i];
+        const ind = indentOf(line);
+        if (ind < firstIndent) break;
+        if (ind > firstIndent) throw new Error(`L${i+1}: 配列要素のインデント不一致`);
+        const t = line.trim();
+        if (!t.startsWith('-')) break;
+        const rest = t === '-' ? '' : t.slice(2);
+        i++;
+        if (rest === '') {
+          // 次行から子ブロック
+          const child = parseBlock(firstIndent);
+          arr.push(child === null ? null : child);
+        } else if (rest.includes(':') && !/^["'].*["']$/.test(rest)) {
+          // - key: value 形式（mapの先頭）
+          const obj = {};
+          parseMapLine(rest, obj, firstIndent + 2);
+          // 続く同インデント+2の行を追加で吸収
+          while (i < lines.length && indentOf(lines[i]) > firstIndent && !lines[i].trim().startsWith('-')) {
+            const ln = lines[i]; const ind2 = indentOf(ln);
+            if (ind2 !== firstIndent + 2) break;
+            i++;
+            parseMapLine(ln.trim(), obj, firstIndent + 2);
+          }
+          arr.push(obj);
+        } else {
+          arr.push(parseScalar(rest));
+        }
+      }
+      return arr;
+    } else {
+      // map ブロック
+      const obj = {};
+      while (i < lines.length) {
+        const line = lines[i];
+        const ind = indentOf(line);
+        if (ind < firstIndent) break;
+        if (ind > firstIndent) throw new Error(`L${i+1}: マップキーのインデント不一致`);
+        const t = line.trim();
+        if (t.startsWith('-')) break;
+        i++;
+        parseMapLine(t, obj, firstIndent);
+      }
+      return obj;
+    }
+  }
+
+  function parseMapLine(t, obj, currentIndent) {
+    const colonIdx = findUnquotedColon(t);
+    if (colonIdx < 0) throw new Error(`不正な行: "${t}"`);
+    const key = t.slice(0, colonIdx).trim();
+    const rest = t.slice(colonIdx + 1).trim();
+    if (rest === '') {
+      // 子ブロック
+      const child = parseBlock(currentIndent);
+      obj[key] = child === null ? null : child;
+    } else {
+      obj[key] = parseScalar(rest);
+    }
+  }
+
+  function findUnquotedColon(t) {
+    let inQ = null;
+    for (let k = 0; k < t.length; k++) {
+      const ch = t[k];
+      if (inQ) { if (ch === inQ) inQ = null; continue; }
+      if (ch === '"' || ch === "'") { inQ = ch; continue; }
+      if (ch === ':') return k;
+    }
+    return -1;
+  }
+
+  // ルートは map 前提
+  while (i < lines.length) {
+    const line = lines[i];
+    if (indentOf(line) !== 0) throw new Error(`L${i+1}: ルートのインデントは0必須`);
+    const t = line.trim();
+    if (t.startsWith('-')) throw new Error('ルートが配列のYAMLは未対応');
+    i++;
+    parseMapLine(t, root, 0);
+  }
+  return root;
+}
+
+// JSON → YAML（2階層まで・配列対応）
+function toYAML(obj, indent = 0) {
+  const pad = ' '.repeat(indent);
+  if (obj === null) return 'null';
+  if (typeof obj !== 'object') return formatScalar(obj);
+  if (Array.isArray(obj)) {
+    if (obj.length === 0) return '[]';
+    return obj.map(item => {
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        const keys = Object.keys(item);
+        if (keys.length === 0) return pad + '- {}';
+        const lines = keys.map((k, idx) => {
+          const v = item[k];
+          const prefix = idx === 0 ? pad + '- ' : pad + '  ';
+          if (v !== null && typeof v === 'object') {
+            return prefix + k + ':\n' + toYAML(v, indent + 4);
+          }
+          return prefix + k + ': ' + formatScalar(v);
+        });
+        return lines.join('\n');
+      }
+      if (Array.isArray(item)) {
+        return pad + '-\n' + toYAML(item, indent + 2);
+      }
+      return pad + '- ' + formatScalar(item);
+    }).join('\n');
+  }
+  // オブジェクト
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return '{}';
+  return keys.map(k => {
+    const v = obj[k];
+    if (v !== null && typeof v === 'object') {
+      const inner = toYAML(v, indent + 2);
+      return pad + k + ':\n' + inner;
+    }
+    return pad + k + ': ' + formatScalar(v);
+  }).join('\n');
+}
+
+function formatScalar(v) {
+  if (v === null) return 'null';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'number') return String(v);
+  const s = String(v);
+  if (s === '' || /[:#\-\[\]\{\},&*!|>'"%@`]/.test(s) || /^\s|\s$/.test(s) || /^(true|false|null|~)$/.test(s) || /^-?\d/.test(s)) {
+    return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  }
+  return s;
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      yaml: document.getElementById('yamlArea').value,
+      json: document.getElementById('jsonArea').value
+    }));
+  } catch(e) {}
+}
+function load() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    if (v) {
+      document.getElementById('yamlArea').value = v.yaml || '';
+      document.getElementById('jsonArea').value = v.json || '';
+    }
+  } catch(e) {}
+}
+
+document.getElementById('toJsonBtn').addEventListener('click', () => {
+  showError('');
+  try {
+    const obj = parseYAML(document.getElementById('yamlArea').value);
+    const pretty = document.getElementById('prettyToggle').checked;
+    document.getElementById('jsonArea').value = JSON.stringify(obj, null, pretty ? 2 : 0);
+    save();
+  } catch(e) { showError('YAMLパース失敗: ' + e.message); }
+});
+
+document.getElementById('toYamlBtn').addEventListener('click', () => {
+  showError('');
+  const text = document.getElementById('jsonArea').value.trim();
+  if (!text) { showError('JSONが空です。'); return; }
+  try {
+    const obj = JSON.parse(text);
+    document.getElementById('yamlArea').value = toYAML(obj, 0);
+    save();
+  } catch(e) { showError('JSONパース失敗: ' + e.message); }
+});
+
+document.getElementById('sampleBtn').addEventListener('click', () => {
+  document.getElementById('yamlArea').value = SAMPLE_YAML;
+  document.getElementById('toJsonBtn').click();
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  document.getElementById('yamlArea').value = '';
+  document.getElementById('jsonArea').value = '';
+  showError('');
+  save();
+});
+
+document.querySelectorAll('button[data-copy]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const ta = document.getElementById(btn.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(ta.value);
+      const orig = btn.textContent;
+      btn.textContent = '✅ コピー済';
+      setTimeout(() => { btn.textContent = orig; }, 1200);
+    } catch(e) {
+      ta.select();
+      document.execCommand('copy');
+    }
+  });
+});
+
+['yamlArea','jsonArea'].forEach(id => {
+  document.getElementById(id).addEventListener('input', save);
+});
+
+load();
+</script>
+</body>
+</html>
